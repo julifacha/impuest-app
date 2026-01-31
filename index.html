@@ -53,6 +53,23 @@
             font-size: 1.1rem;
         }
 
+        .sync-status {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            background: rgba(255,255,255,0.2);
+            border-radius: 1rem;
+            font-size: 0.8rem;
+            margin-top: 0.5rem;
+        }
+
+        .sync-status.connected {
+            background: rgba(16, 185, 129, 0.3);
+        }
+
+        .sync-status.disconnected {
+            background: rgba(239, 68, 68, 0.3);
+        }
+
         .card {
             background: var(--card);
             border-radius: 1rem;
@@ -121,6 +138,12 @@
 
         .btn-primary:hover {
             box-shadow: 0 6px 20px rgba(99, 102, 241, 0.5);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
         }
 
         .tax-list h2 {
@@ -309,6 +332,29 @@
             transition: width 0.5s ease;
         }
 
+        .loading {
+            text-align: center;
+            padding: 2rem;
+            color: var(--text-light);
+        }
+
+        .loading::after {
+            content: '';
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 2px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-left: 0.5rem;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
         footer {
             text-align: center;
             color: white;
@@ -347,6 +393,7 @@
         <header>
             <h1>Impuestos Tracker 💸</h1>
             <p>¡Pagar impuestos nunca fue tan fácil!</p>
+            <div class="sync-status" id="syncStatus">Conectando...</div>
         </header>
 
         <div class="card add-form">
@@ -364,7 +411,7 @@
                     <label for="taxNotes">Notas (opcional)</label>
                     <input type="text" id="taxNotes" placeholder="Ej: Cuenta #12345, RFC, referencia...">
                 </div>
-                <button type="submit" class="btn btn-primary">Agregar impuesto</button>
+                <button type="submit" class="btn btn-primary" id="submitBtn">Agregar impuesto</button>
             </form>
         </div>
 
@@ -397,35 +444,87 @@
             </div>
         </div>
 
+        <div class="card" id="loadingCard" style="display: none;">
+            <div class="loading">Cargando datos</div>
+        </div>
+
         <footer>
             Hecho con ❤️ para pagar impuestos juntos
         </footer>
     </div>
 
-    <script>
-        // Tax data management
-        const STORAGE_KEY = 'impuestos-tracker-data';
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
+        import {
+            getFirestore,
+            collection,
+            addDoc,
+            deleteDoc,
+            doc,
+            updateDoc,
+            onSnapshot,
+            query,
+            orderBy
+        } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 
-        function loadTaxes() {
-            const data = localStorage.getItem(STORAGE_KEY);
-            return data ? JSON.parse(data) : [];
-        }
+        // ⚠️ REPLACE WITH YOUR FIREBASE CONFIG ⚠️
+        // Get this from: Firebase Console > Project Settings > Your apps > Config
+        const firebaseConfig = {
+            apiKey: "AIzaSyAQ6ypDGf4jz4VFXAhyFT1LNeCzNGqOTho",
+            authDomain: "impuest-app.firebaseapp.com",
+            projectId: "impuest-app",
+            storageBucket: "impuest-app.firebasestorage.app",
+            messagingSenderId: "68938654530",
+            appId: "1:68938654530:web:d806f8c22c0e2f56d5dedb",
+            measurementId: "G-9L754Z1F7B"
+        };
 
-        function saveTaxes(taxes) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(taxes));
-        }
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const taxesCollection = collection(db, 'taxes');
 
-        function generateId() {
-            return Date.now().toString(36) + Math.random().toString(36).substr(2);
-        }
+        // DOM Elements
+        const taxListEl = document.getElementById('taxList');
+        const listCard = document.getElementById('taxListCard');
+        const emptyCard = document.getElementById('emptyCard');
+        const loadingCard = document.getElementById('loadingCard');
+        const syncStatus = document.getElementById('syncStatus');
+        const submitBtn = document.getElementById('submitBtn');
 
-        // UI Functions
-        function renderTaxes() {
-            const taxes = loadTaxes();
-            const listEl = document.getElementById('taxList');
-            const listCard = document.getElementById('taxListCard');
-            const emptyCard = document.getElementById('emptyCard');
+        // Track current taxes
+        let currentTaxes = [];
 
+        // Show loading initially
+        emptyCard.style.display = 'none';
+        loadingCard.style.display = 'block';
+
+        // Real-time listener for taxes
+        const taxesQuery = query(taxesCollection, orderBy('createdAt', 'desc'));
+
+        onSnapshot(taxesQuery, (snapshot) => {
+            currentTaxes = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data()
+            }));
+
+            loadingCard.style.display = 'none';
+            renderTaxes(currentTaxes);
+
+            // Update sync status
+            syncStatus.textContent = '🟢 Sincronizado';
+            syncStatus.className = 'sync-status connected';
+        }, (error) => {
+            console.error('Firebase error:', error);
+            syncStatus.textContent = '🔴 Sin conexión';
+            syncStatus.className = 'sync-status disconnected';
+            loadingCard.style.display = 'none';
+            emptyCard.style.display = 'block';
+        });
+
+        // Render taxes
+        function renderTaxes(taxes) {
             if (taxes.length === 0) {
                 listCard.style.display = 'none';
                 emptyCard.style.display = 'block';
@@ -447,9 +546,9 @@
             document.getElementById('progressFill').style.width = progress + '%';
 
             // Render list
-            listEl.innerHTML = taxes.map(tax => `
+            taxListEl.innerHTML = taxes.map(tax => `
                 <div class="tax-item ${tax.paid ? 'paid' : ''}" data-id="${tax.id}">
-                    <div class="tax-checkbox" onclick="togglePaid('${tax.id}')"></div>
+                    <div class="tax-checkbox" data-id="${tax.id}"></div>
                     <div class="tax-info">
                         <div class="tax-name">${escapeHtml(tax.name)}</div>
                         <a href="${escapeHtml(tax.url)}" target="_blank" rel="noopener" class="tax-link">
@@ -461,12 +560,21 @@
                         <a href="${escapeHtml(tax.url)}" target="_blank" rel="noopener" class="btn btn-icon btn-link" title="Ir a pagar">
                             🔗
                         </a>
-                        <button class="btn btn-icon btn-delete" onclick="deleteTax('${tax.id}')" title="Eliminar">
+                        <button class="btn btn-icon btn-delete" data-id="${tax.id}" title="Eliminar">
                             🗑️
                         </button>
                     </div>
                 </div>
             `).join('');
+
+            // Add event listeners
+            taxListEl.querySelectorAll('.tax-checkbox').forEach(el => {
+                el.addEventListener('click', () => togglePaid(el.dataset.id));
+            });
+
+            taxListEl.querySelectorAll('.btn-delete').forEach(el => {
+                el.addEventListener('click', () => deleteTax(el.dataset.id));
+            });
         }
 
         function escapeHtml(text) {
@@ -475,55 +583,69 @@
             return div.innerHTML;
         }
 
-        function addTax(name, url, notes) {
-            const taxes = loadTaxes();
-            taxes.push({
-                id: generateId(),
-                name: name.trim(),
-                url: url.trim(),
-                notes: notes ? notes.trim() : '',
-                paid: false,
-                createdAt: new Date().toISOString()
-            });
-            saveTaxes(taxes);
-            renderTaxes();
+        // Add tax
+        async function addTax(name, url, notes) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Agregando...';
+
+            try {
+                await addDoc(taxesCollection, {
+                    name: name.trim(),
+                    url: url.trim(),
+                    notes: notes ? notes.trim() : '',
+                    paid: false,
+                    createdAt: new Date().toISOString()
+                });
+            } catch (error) {
+                console.error('Error adding tax:', error);
+                alert('Error al agregar. Verifica tu conexión.');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Agregar impuesto';
+            }
         }
 
-        function deleteTax(id) {
+        // Delete tax
+        async function deleteTax(id) {
             if (!confirm('¿Estás seguro de eliminar este impuesto?')) return;
-            const taxes = loadTaxes().filter(t => t.id !== id);
-            saveTaxes(taxes);
-            renderTaxes();
+
+            try {
+                await deleteDoc(doc(db, 'taxes', id));
+            } catch (error) {
+                console.error('Error deleting tax:', error);
+                alert('Error al eliminar. Verifica tu conexión.');
+            }
         }
 
-        function togglePaid(id) {
-            const taxes = loadTaxes().map(t => {
-                if (t.id === id) {
-                    return { ...t, paid: !t.paid };
-                }
-                return t;
-            });
-            saveTaxes(taxes);
-            renderTaxes();
+        // Toggle paid status
+        async function togglePaid(id) {
+            const tax = currentTaxes.find(t => t.id === id);
+            if (!tax) return;
+
+            try {
+                await updateDoc(doc(db, 'taxes', id), {
+                    paid: !tax.paid
+                });
+            } catch (error) {
+                console.error('Error updating tax:', error);
+                alert('Error al actualizar. Verifica tu conexión.');
+            }
         }
 
-        // Event Listeners
-        document.getElementById('taxForm').addEventListener('submit', (e) => {
+        // Form submission
+        document.getElementById('taxForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const nameInput = document.getElementById('taxName');
             const urlInput = document.getElementById('taxUrl');
             const notesInput = document.getElementById('taxNotes');
 
-            addTax(nameInput.value, urlInput.value, notesInput.value);
+            await addTax(nameInput.value, urlInput.value, notesInput.value);
 
             nameInput.value = '';
             urlInput.value = '';
             notesInput.value = '';
             nameInput.focus();
         });
-
-        // Initial render
-        renderTaxes();
     </script>
 </body>
 </html>
